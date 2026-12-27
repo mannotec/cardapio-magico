@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cardápio Mágico — Mannotec</title>
+<meta name="description" content="Cardápio digital com QR code e pedido por WhatsApp, sem mensalidade para começar.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#6b3410">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#fbf5ef;--card:#fff;--ink:#2b1c10;--mut:#7d6a58;--acc:#d96c1e;--acc2:#6b3410;--line:#f0ddc9;--ok:#127a4a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,var(--acc2),var(--acc));color:#fff;padding:22px 16px}
+header h1{margin:0;font-size:26px}header p{margin:6px 0 0;opacity:.94;max-width:640px}
+main{max-width:880px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+label{font-weight:650;display:block;margin:12px 0 6px}label:first-child{margin-top:0}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit;background:#fff}
+textarea{min-height:150px;resize:vertical}
+.hint{color:var(--mut);font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button{border:0;border-radius:10px;padding:13px 18px;font:inherit;font-weight:700;cursor:pointer;background:var(--acc);color:#fff}
+button.sec{background:#fbe9d7;color:var(--acc2)}
+button.qtd{padding:6px 12px;border-radius:8px}
+#foto{max-width:100%;max-height:300px;border-radius:12px;display:none;margin-top:10px}
+.item{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.preco{font-weight:800;color:var(--acc2);white-space:nowrap}
+.cat{margin:18px 0 4px;color:var(--acc2)}
+.total{font-size:22px;font-weight:800}
+#qr{width:220px;height:220px;display:none;margin:10px auto}
+.err{color:#a11;font-weight:650}
+footer{color:var(--mut);text-align:center;padding:8px 16px 28px;font-size:14px}
+a.pedir{display:inline-block;background:var(--ok);color:#fff;text-decoration:none;border-radius:10px;padding:13px 18px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+<h1 id="titulo">Cardápio Mágico</h1>
+<p id="subtitulo">Foto ou lista do cardápio vira página de pedidos com QR code para a mesa. Sem mensalidade para começar.</p>
+</header>
+<main>
+<section class="card" id="editor">
+<label for="ficheiro">Foto do cardápio em papel (opcional, para extrair com IA)</label>
+<input type="file" id="ficheiro" accept="image/*">
+<img id="foto" alt="Foto do cardápio">
+<label for="restaurante">Nome do restaurante</label>
+<input id="restaurante" placeholder="Ex.: Café Central">
+<label for="whatsapp">WhatsApp para pedidos (com indicativo)</label>
+<input id="whatsapp" inputmode="tel" placeholder="Ex.: 351912345678">
+<label for="itens">Itens — um por linha: Categoria | Item | Preço | Descrição</label>
+<textarea id="itens" placeholder="Ex.:&#10;Bebidas | Café expresso | 1,00 |&#10;Bolos | Bolo de cenoura (fatia) | 2,50 | Feito hoje de manhã&#10;Almoço | Prato do dia | 8,50 | Sopa + prato + bebida"></textarea>
+<div class="row" style="margin-top:12px">
+<button id="gerar">Gerar cardápio + QR</button>
+<button class="sec" id="exemplo">Ver com exemplo</button>
+<button class="sec" id="prompt">Copiar prompt p/ extrair da foto</button>
+</div>
+<p class="hint">Com foto: cola o prompt numa IA junto com a foto e ela devolve as linhas neste formato. Revê preços antes de publicar.</p>
+</section>
+<p class="err" id="erro" role="alert"></p>
+<section class="card" id="resultado" hidden>
+<h2 id="nomeRest" style="margin-top:0"></h2>
+<div id="menu"></div>
+<p class="total" id="total"></p>
+<div class="row">
+<a class="pedir" id="pedir" target="_blank" rel="noopener">Pedir pelo WhatsApp</a>
+<button class="sec" id="copiarLink">Copiar link do cardápio</button>
+</div>
+<img id="qr" alt="QR code do cardápio">
+<p class="hint" id="qrHint" style="text-align:center"></p>
+<div class="row" id="artefactos">
+<button class="sec" id="baixar">Descarregar cardápio (.md)</button>
+<button class="sec" id="exportar">Exportar dados (JSON)</button>
+<button class="sec" id="importarBtn">Importar dados</button>
+<input type="file" id="importar" accept="application/json" hidden>
+</div>
+</section>
+</main>
+<footer>Um produto <a href="https://github.com/mannotec">Mannotec</a> · Contacto: nascimentodeoliveirawellison@gmail.com</footer>
+<script>
+const $=id=>document.getElementById(id);
+const CAMPOS=["restaurante","whatsapp","itens"];
+const eur=n=>n.toFixed(2).replace(".",",")+" €";
+let carrinho={},itensAtuais=[],dadosAtuais=null;
+$("ficheiro").onchange=e=>{const f=e.target.files[0];if(!f)return;const img=$("foto");img.src=URL.createObjectURL(f);img.style.display="block";};
+function parseItens(txt){
+  return txt.split(/\n+/).map(s=>s.trim()).filter(Boolean).map(l=>{
+    const p=l.split("|").map(s=>s.trim());
+    if(p.length>=3)return{cat:p[0],nome:p[1],preco:parseFloat(p[2].replace(",",".").replace(/[^0-9.]/g,""))||0,desc:p[3]||""};
+    const m=l.match(/^(.*?)[\s\-–—:]*(\d+(?:[.,]\d{1,2})?)\s*€?$/);
+    return m?{cat:"Menu",nome:m[1].trim(),preco:parseFloat(m[2].replace(",",".")),desc:""}:{cat:"Menu",nome:l,preco:0,desc:""};
+  });
+}
+function codificar(d){return btoa(unescape(encodeURIComponent(JSON.stringify(d)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function descodificar(s){return JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g,"+").replace(/_/g,"/")))));}
+function mostrar(d,cliente){
+  dadosAtuais=d;itensAtuais=parseItens(d.itens);carrinho={};
+  $("nomeRest").textContent=d.restaurante||"Cardápio";
+  if(cliente){$("titulo").textContent=d.restaurante||"Cardápio";$("subtitulo").textContent="Escolhe os itens e pede pelo WhatsApp.";$("editor").hidden=true;$("artefactos").hidden=true;}
+  const cats=[...new Set(itensAtuais.map(i=>i.cat))];
+  $("menu").innerHTML=cats.map(c=>'<h3 class="cat">'+c.replace(/</g,"&lt;")+"</h3>"+
+    itensAtuais.map((i,idx)=>i.cat!==c?"":'<div class="item"><div><strong>'+i.nome.replace(/</g,"&lt;")+'</strong>'+(i.desc?'<div class="hint">'+i.desc.replace(/</g,"&lt;")+"</div>":"")+'</div><div style="text-align:right"><div class="preco">'+eur(i.preco)+'</div><div class="row"><button class="qtd sec" onclick="muda('+idx+',-1)">−</button><strong id="q'+idx+'">0</strong><button class="qtd" onclick="muda('+idx+',1)">+</button></div></div></div>').join("")
+  ).join("");
+  $("resultado").hidden=false;atualiza();
+  const link=location.origin+location.pathname+"#"+codificar(d);
+  window._link=link;
+  const qr=$("qr");qr.src="https://api.qrserver.com/v1/create-qr-code/?size=440x440&data="+encodeURIComponent(link);qr.style.display="block";
+  $("qrHint").textContent=cliente?"":"QR code para imprimir e pôr nas mesas. Aponta para este cardápio.";
+}
+function muda(idx,delta){carrinho[idx]=Math.max(0,(carrinho[idx]||0)+delta);$("q"+idx).textContent=carrinho[idx];atualiza();}
+function atualiza(){
+  let total=0,linhas=[];
+  itensAtuais.forEach((i,idx)=>{const q=carrinho[idx]||0;if(q){total+=q*i.preco;linhas.push(q+"x "+i.nome+" — "+eur(q*i.preco));}});
+  $("total").textContent=total?"Total: "+eur(total):"";
+  const msg="Olá "+(dadosAtuais.restaurante||"")+"! Quero pedir:\n"+(linhas.join("\n")||"(escolher itens)")+"\nTotal: "+eur(total);
+  const num=(dadosAtuais.whatsapp||"").replace(/\D/g,"");
+  $("pedir").href=num?"https://wa.me/"+num+"?text="+encodeURIComponent(msg):"#";
+  $("pedir").onclick=num?null:e=>{e.preventDefault();$("erro").textContent="Falta o número de WhatsApp do restaurante.";};
+}
+function gerar(){
+  const d={};CAMPOS.forEach(k=>d[k]=$(k).value.trim());
+  if(!d.itens){$("erro").textContent="Escreve pelo menos um item do cardápio.";return;}
+  $("erro").textContent="";mostrar(d,false);
+  $("resultado").scrollIntoView({behavior:"smooth"});
+}
+$("gerar").onclick=gerar;
+$("exemplo").onclick=()=>{$("restaurante").value="Café Central";$("whatsapp").value="351912345678";$("itens").value="Bebidas | Café expresso | 1,00 |\nBebidas | Sumo natural | 2,50 | Laranja espremida na hora\nBolos | Bolo de cenoura (fatia) | 2,50 | Feito hoje de manhã\nAlmoço | Prato do dia | 8,50 | Sopa + prato + bebida";gerar();};
+async function copiar(texto,btn){try{await navigator.clipboard.writeText(texto);const t=btn.textContent;btn.textContent="Copiado ✓";setTimeout(()=>btn.textContent=t,2000);}catch(e){$("erro").textContent="Não consegui copiar automaticamente.";}}
+$("prompt").onclick=e=>copiar("Extrai todos os itens desta foto de cardápio, um por linha, exatamente neste formato: Categoria | Item | Preço | Descrição. Preços com vírgula decimal. Não inventes itens nem preços; se algo estiver ilegível, escreve [ilegível].",e.target);
+$("copiarLink").onclick=e=>copiar(window._link||"",e.target);
+function baixar(nome,texto,tipo){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([texto],{type:tipo}));a.download=nome;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);}
+$("baixar").onclick=()=>baixar("cardapio.md","# "+(dadosAtuais.restaurante||"Cardápio")+"\n\n"+itensAtuais.map(i=>"- "+i.cat+" · "+i.nome+" — "+eur(i.preco)+(i.desc?" ("+i.desc+")":"")).join("\n"),"text/markdown");
+$("exportar").onclick=()=>{const d={};CAMPOS.forEach(k=>d[k]=$(k).value);baixar("cardapio-dados.json",JSON.stringify(d,null,2),"application/json");};
+$("importarBtn").onclick=()=>$("importar").click();
+$("importar").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());CAMPOS.forEach(k=>{if(d[k]!=null)$(k).value=d[k];});gerar();}catch(_){$("erro").textContent="Ficheiro inválido. Importa um JSON exportado por esta ferramenta.";}};
+if(location.hash.length>10){try{mostrar(descodificar(location.hash.slice(1)),true);}catch(e){}}
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
